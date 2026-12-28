@@ -1,20 +1,15 @@
-<!---
-
-This file is used to generate your project datasheet. Please fill in the information below and delete any unused
-sections.
-
-You can also include images in this folder and reference them in the markdown. Each image must be less than
-512 kb in size, and the combined size of all images must be less than 1 MB.
--->
-
 ## How it works
 
-Explain how your project works
+This project is a programmable protocol emulator, currently in development.
+The goal is a small chip that can be reprogrammed to support protocols
+such as UART, SPI and I2C. The current circuit is a placeholder from the
+Tiny Tapeout template: uo_out is the 8-bit sum of ui_in and uio_in.
 
 ## How to test
 
-Explain how to use your project
+Apply a clock and reset the design. Set values on ui_in and uio_in, and
+check that uo_out equals their 8-bit sum. For example, 20 and 30 give 50.
 
 ## External hardware
 
-List external hardware used in your project (e.g. PMOD, LED display, etc), if any
+None for the current placeholder circuit.
