@@ -1,15 +1,16 @@
 ## How it works
 
-This project is a programmable protocol emulator, currently in development.
-The goal is a small chip that can be reprogrammed to support protocols
-such as UART, SPI and I2C. The current circuit is a placeholder from the
-Tiny Tapeout template: uo_out is the 8-bit sum of ui_in and uio_in.
+This is the first milestone of a programmable protocol emulator: a UART
+transmitter. It sends one byte as a start bit, 8 data bits (smallest first)
+and a stop bit. At a 50 MHz clock each bit lasts 434 cycles (115200 baud).
+It is fixed logic for now and is not yet programmable.
 
 ## How to test
 
-Apply a clock and reset the design. Set values on ui_in and uio_in, and
-check that uo_out equals their 8-bit sum. For example, 20 and 30 give 50.
+Run the clock at 50 MHz and reset the design. Put a byte on ui_in, then raise
+uio_in[0] (send). The byte appears on uo_out[0] (TX). uo_out[1] (busy) stays
+high while it is being sent. Lower send before sending the next byte.
 
 ## External hardware
 
-None for the current placeholder circuit.
+A USB to UART adapter, to read TX on a computer.

@@ -5,7 +5,7 @@
 A programmable protocol emulator ASIC for Jane Street's competition, built with
 Tiny Tapeout on the IHP CMOS5L process.
 
-**Status:** project setup. The circuit is still the template's 8-bit adder.
+**Status:** milestone 1, a fixed UART transmitter (115200 baud). Not yet programmable.
 
 ## Goals
 
