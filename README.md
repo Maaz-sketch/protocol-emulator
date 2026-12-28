@@ -5,7 +5,7 @@
 A programmable protocol emulator ASIC for Jane Street's competition, built with
 Tiny Tapeout on the IHP CMOS5L process.
 
-**Status:** milestone 1, a fixed UART transmitter (115200 baud). Not yet programmable.
+**Status:** version 1 of a programmable processor. UART and SPI transmit run as programs. Receiving and I2C are not done yet.
 
 ## Goals
 
@@ -15,6 +15,8 @@ Tiny Tapeout on the IHP CMOS5L process.
 
 - `src/project.v`: the chip design
 - `test/`: cocotb tests
+- `tools/asm.py`: assembler
+- `programs/`: example protocol programs
 - `docs/info.md`: datasheet text
 
 ## Credits

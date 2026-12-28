@@ -2,16 +2,19 @@
  * Copyright (c) 2026 Md Maaz Nabeel
  * SPDX-License-Identifier: Apache-2.0
  *
- * Milestone 1: a UART transmitter (8 data bits, no parity, 1 stop bit).
- * 115200 baud from a 50 MHz clock.
+ * Version 1 of a tiny protocol processor.
+ * 32 instructions of 16 bits, one instruction per clock cycle
+ * (DELAY and WAIT take longer).
+ *
+ * Instruction: [15:12] opcode, [11:9] pin, [11:0] number, [0] value/flag
  */
 
 `default_nettype none
 
 module tt_um_maaz_sketch_protocol_emulator (
-    input  wire [7:0] ui_in,    // byte to send
-    output wire [7:0] uo_out,   // [0] = TX, [1] = busy
-    input  wire [7:0] uio_in,   // [0] = send
+    input  wire [7:0] ui_in,    // program byte when loading, data byte when running
+    output reg  [7:0] uo_out,   // the pins the program controls
+    input  wire [7:0] uio_in,   // [0] = load, [1] = strobe, [7:2] = pins for WAIT
     output wire [7:0] uio_out,
     output wire [7:0] uio_oe,
     input  wire       ena,
@@ -19,51 +22,106 @@ module tt_um_maaz_sketch_protocol_emulator (
     input  wire       rst_n     // low to reset
 );
 
-  localparam [8:0] LAST_TICK = 9'd433;  // 434 clock cycles per bit
+  localparam [3:0] STOP = 4'd0, SET = 4'd1, OUT = 4'd2, WAIT = 4'd3,
+                   DELAY = 4'd4, COUNT = 4'd5, LOOP = 4'd6, JMP = 4'd7,
+                   PULL = 4'd8;
 
-  // "send" comes from outside, so pass it through flip-flops first
-  reg send_1, send_2, send_old;
-  wire send_pressed = send_2 & ~send_old;  // true for one cycle
+  // outside signals go through two flip-flops
+  reg [7:0] pins_1, pins;
+  reg       strobe_old;
+  wire      load   = pins[0];
+  wire      strobe = pins[1] & ~strobe_old;
 
-  reg [9:0] shifter;     // stop bit, 8 data bits, start bit
-  reg [3:0] bits_left;   // 0 means idle
-  reg [8:0] tick;        // counts clock cycles within one bit
+  reg [15:0] memory [0:31];
+  reg [4:0]  load_addr;
+  reg        low_byte_next;
+  reg [7:0]  high_byte;
 
-  wire busy = (bits_left != 4'd0);
+  reg [4:0]  pc;       // which instruction is running
+  reg [7:0]  data;     // byte being sent
+  reg [7:0]  count;    // loop counter
+  reg [11:0] timer;    // for DELAY
+
+  wire [15:0] instr  = memory[pc];
+  wire [3:0]  opcode = instr[15:12];
+  wire [2:0]  pin    = instr[11:9];
+  wire [11:0] number = instr[11:0];
+
+  integer i;
 
   always @(posedge clk) begin
     if (!rst_n) begin
-      send_1    <= 1'b0;
-      send_2    <= 1'b0;
-      send_old  <= 1'b0;
-      shifter   <= 10'h3FF;  // the line rests high
-      bits_left <= 4'd0;
-      tick      <= 9'd0;
+      pins_1        <= 8'd0;
+      pins          <= 8'd0;
+      strobe_old    <= 1'b0;
+      load_addr     <= 5'd0;
+      low_byte_next <= 1'b0;
+      high_byte     <= 8'd0;
+      pc            <= 5'd0;
+      data          <= 8'd0;
+      count         <= 8'd0;
+      timer         <= 12'd0;
+      uo_out        <= 8'hFF;
+      for (i = 0; i < 32; i = i + 1) memory[i] <= 16'd0;  // all STOP
     end else begin
-      send_1   <= uio_in[0];
-      send_2   <= send_1;
-      send_old <= send_2;
+      pins_1     <= uio_in;
+      pins       <= pins_1;
+      strobe_old <= pins[1];
 
-      if (!busy) begin
-        if (send_pressed) begin
-          shifter   <= {1'b1, ui_in, 1'b0};
-          bits_left <= 4'd10;
-          tick      <= 9'd0;
+      if (load) begin
+        // the processor is held while a program is loaded
+        pc    <= 5'd0;
+        timer <= 12'd0;
+        if (strobe) begin
+          if (low_byte_next) begin
+            memory[load_addr] <= {high_byte, ui_in};
+            load_addr         <= load_addr + 5'd1;
+          end else begin
+            high_byte <= ui_in;
+          end
+          low_byte_next <= ~low_byte_next;
         end
-      end else if (tick == LAST_TICK) begin
-        tick      <= 9'd0;
-        shifter   <= {1'b1, shifter[9:1]};  // next bit, smallest first
-        bits_left <= bits_left - 4'd1;
       end else begin
-        tick <= tick + 9'd1;
+        load_addr     <= 5'd0;
+        low_byte_next <= 1'b0;
+        pc            <= pc + 5'd1;  // normally move to the next one
+
+        case (opcode)
+          SET: uo_out[pin] <= instr[0];
+          OUT: begin
+            if (instr[0]) begin       // biggest bit first
+              uo_out[pin] <= data[7];
+              data        <= {data[6:0], 1'b0};
+            end else begin            // smallest bit first
+              uo_out[pin] <= data[0];
+              data        <= {1'b0, data[7:1]};
+            end
+          end
+          WAIT: if (pins[pin] != instr[0]) pc <= pc;
+          DELAY: begin
+            if ({1'b0, timer} + 13'd1 >= {1'b0, number}) begin
+              timer <= 12'd0;
+            end else begin
+              timer <= timer + 12'd1;
+              pc    <= pc;
+            end
+          end
+          COUNT: count <= instr[7:0];
+          LOOP: begin
+            count <= count - 8'd1;
+            if (count != 8'd1) pc <= instr[4:0];
+          end
+          JMP:  pc <= instr[4:0];
+          PULL: data <= ui_in;
+          default: pc <= pc;          // STOP
+        endcase
       end
     end
   end
 
-  assign uo_out  = {6'b0, busy, shifter[0]};
   assign uio_out = 8'b0;
   assign uio_oe  = 8'b0;  // all bidirectional pins are inputs
 
-  wire _unused = &{ena, uio_in[7:1], 1'b0};
+  wire _unused = &{ena, 1'b0};
 
 endmodule

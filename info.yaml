@@ -33,24 +33,24 @@ pinout:
   ui[7]: "DATA7"
 
   # Outputs
-  uo[0]: "TX"
-  uo[1]: "BUSY"
-  uo[2]: ""
-  uo[3]: ""
-  uo[4]: ""
-  uo[5]: ""
-  uo[6]: ""
-  uo[7]: ""
+  uo[0]: "OUT0"
+  uo[1]: "OUT1"
+  uo[2]: "OUT2"
+  uo[3]: "OUT3"
+  uo[4]: "OUT4"
+  uo[5]: "OUT5"
+  uo[6]: "OUT6"
+  uo[7]: "OUT7"
   
   # Bidirectional pins
-  uio[0]: "SEND"
-  uio[1]: ""
-  uio[2]: ""
-  uio[3]: ""
-  uio[4]: ""
-  uio[5]: ""
-  uio[6]: ""
-  uio[7]: ""
+  uio[0]: "LOAD"
+  uio[1]: "STROBE"
+  uio[2]: "IN2"
+  uio[3]: "IN3"
+  uio[4]: "IN4"
+  uio[5]: "IN5"
+  uio[6]: "IN6"
+  uio[7]: "IN7"
 
 # Do not change!
 yaml_version: 6

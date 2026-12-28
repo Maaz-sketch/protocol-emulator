@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Assembler: turns a .asm program into 16-bit instruction words."""
+import sys
+
+OPS = {"stop": 0, "set": 1, "out": 2, "wait": 3, "delay": 4,
+       "count": 5, "loop": 6, "jmp": 7, "pull": 8}
+
+
+def assemble(text):
+    lines, labels = [], {}
+    for raw in text.splitlines():
+        line = raw.split(";")[0].strip().lower()
+        if line.endswith(":"):
+            labels[line[:-1]] = len(lines)
+        elif line:
+            lines.append(line.split())
+    assert len(lines) <= 32, "program is longer than 32 instructions"
+
+    words = []
+    for name, *args in lines:
+        word = OPS[name] << 12
+        if name in ("set", "wait"):    # pin, value
+            word |= (int(args[0]) << 9) | int(args[1])
+        elif name == "out":            # pin, optional "msb"
+            word |= (int(args[0]) << 9) | (args[1:] == ["msb"])
+        elif name in ("delay", "count"):
+            limit = 4095 if name == "delay" else 255
+            assert 1 <= int(args[0]) <= limit, f"{name} must be 1 to {limit}"
+            word |= int(args[0])
+        elif name in ("loop", "jmp"):  # label
+            word |= labels[args[0]]
+        words.append(word)
+    return words
+
+
+if __name__ == "__main__":
+    with open(sys.argv[1]) as source:
+        for value in assemble(source.read()):
+            print(f"{value:04x}")
