@@ -13,6 +13,7 @@ from asm import assemble  # noqa: E402
 
 BIT = 434  # clock cycles per UART bit
 LOAD, STROBE, SEND = 1, 2, 4
+RX, READ = 8, 128
 BYTES = (0x41, 0x43, 0x00, 0xFF, 0x55)
 
 
@@ -88,4 +89,61 @@ async def test_spi_program(dut):
         dut.uio_in.value = 0
         assert received == [(byte >> i) & 1 for i in range(7, -1, -1)]
         assert out(dut, 3) == 1
+        await ClockCycles(dut.clk, 20)
+
+
+async def read_byte(dut):
+    dut.uio_in.value = READ | RX
+    await ClockCycles(dut.clk, 5)
+    value = int(dut.uo_out.value)
+    dut.uio_in.value = RX
+    await ClockCycles(dut.clk, 5)
+    return value
+
+
+@cocotb.test()
+async def test_uart_receive(dut):
+    """Also checks a sender that is 2% fast or slow."""
+    await start(dut)
+    dut.uio_in.value = 0
+    await load(dut, "uart_rx.asm")
+    dut.uio_in.value = RX
+    await ClockCycles(dut.clk, 50)
+
+    for bit_time in (BIT, BIT - 9, BIT + 9):
+        for byte in BYTES:
+            for bit in [0] + [(byte >> i) & 1 for i in range(8)] + [1]:
+                dut.uio_in.value = RX if bit else 0
+                await ClockCycles(dut.clk, bit_time)
+            assert out(dut, 4) == 1, "no byte ready"
+            got = await read_byte(dut)
+            assert got == byte, f"sent {byte:#04x}, got {got:#04x}, bit time {bit_time}"
+
+
+@cocotb.test()
+async def test_spi_transfer(dut):
+    """Send one byte and receive another at the same time."""
+    await start(dut)
+    await load(dut, "spi_transfer.asm")
+
+    for byte, reply in zip(BYTES, (0x3C, 0xA5, 0xFF, 0x00, 0x81)):
+        dut.ui_in.value = byte
+        bits = [(reply >> i) & 1 for i in range(7, -1, -1)]
+        sent, old_clock, index = [], 0, 0
+        for _ in range(600):
+            miso = RX if index < 8 and bits[index] else 0
+            dut.uio_in.value = SEND | miso
+            await FallingEdge(dut.clk)
+            clock = out(dut, 1)
+            if clock and not old_clock:
+                sent.append(out(dut, 2))
+            if old_clock and not clock:
+                index += 1  # the device changes its bit when SCK falls
+            old_clock = clock
+        dut.uio_in.value = 0
+        assert sent == [(byte >> i) & 1 for i in range(7, -1, -1)]
+        dut.uio_in.value = READ
+        await ClockCycles(dut.clk, 5)
+        assert int(dut.uo_out.value) == reply
+        dut.uio_in.value = 0
         await ClockCycles(dut.clk, 20)

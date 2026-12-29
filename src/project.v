@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Md Maaz Nabeel
  * SPDX-License-Identifier: Apache-2.0
  *
- * Version 1 of a tiny protocol processor.
+ * Version 2 of a tiny protocol processor (sends and receives).
  * 32 instructions of 16 bits, one instruction per clock cycle
  * (DELAY and WAIT take longer).
  *
@@ -13,8 +13,8 @@
 
 module tt_um_maaz_sketch_protocol_emulator (
     input  wire [7:0] ui_in,    // program byte when loading, data byte when running
-    output reg  [7:0] uo_out,   // the pins the program controls
-    input  wire [7:0] uio_in,   // [0] = load, [1] = strobe, [7:2] = pins for WAIT
+    output wire [7:0] uo_out,   // program pins, or the received byte
+    input  wire [7:0] uio_in,   // [0] load, [1] strobe, [7:2] pins for WAIT and IN
     output wire [7:0] uio_out,
     output wire [7:0] uio_oe,
     input  wire       ena,
@@ -24,7 +24,7 @@ module tt_um_maaz_sketch_protocol_emulator (
 
   localparam [3:0] STOP = 4'd0, SET = 4'd1, OUT = 4'd2, WAIT = 4'd3,
                    DELAY = 4'd4, COUNT = 4'd5, LOOP = 4'd6, JMP = 4'd7,
-                   PULL = 4'd8;
+                   PULL = 4'd8, IN = 4'd9;
 
   // outside signals go through two flip-flops
   reg [7:0] pins_1, pins;
@@ -39,6 +39,8 @@ module tt_um_maaz_sketch_protocol_emulator (
 
   reg [4:0]  pc;       // which instruction is running
   reg [7:0]  data;     // byte being sent
+  reg [7:0]  rx;       // byte being received
+  reg [7:0]  out_pins; // pins the program controls
   reg [7:0]  count;    // loop counter
   reg [11:0] timer;    // for DELAY
 
@@ -59,9 +61,10 @@ module tt_um_maaz_sketch_protocol_emulator (
       high_byte     <= 8'd0;
       pc            <= 5'd0;
       data          <= 8'd0;
+      rx            <= 8'd0;
       count         <= 8'd0;
       timer         <= 12'd0;
-      uo_out        <= 8'hFF;
+      out_pins      <= 8'hFF;
       for (i = 0; i < 32; i = i + 1) memory[i] <= 16'd0;  // all STOP
     end else begin
       pins_1     <= uio_in;
@@ -87,13 +90,13 @@ module tt_um_maaz_sketch_protocol_emulator (
         pc            <= pc + 5'd1;  // normally move to the next one
 
         case (opcode)
-          SET: uo_out[pin] <= instr[0];
+          SET: out_pins[pin] <= instr[0];
           OUT: begin
             if (instr[0]) begin       // biggest bit first
-              uo_out[pin] <= data[7];
+              out_pins[pin] <= data[7];
               data        <= {data[6:0], 1'b0};
             end else begin            // smallest bit first
-              uo_out[pin] <= data[0];
+              out_pins[pin] <= data[0];
               data        <= {1'b0, data[7:1]};
             end
           end
@@ -113,12 +116,18 @@ module tt_um_maaz_sketch_protocol_emulator (
           end
           JMP:  pc <= instr[4:0];
           PULL: data <= ui_in;
+          IN: begin
+            if (instr[0]) rx <= {rx[6:0], pins[pin]};  // biggest bit first
+            else          rx <= {pins[pin], rx[7:1]};  // smallest bit first
+          end
           default: pc <= pc;          // STOP
         endcase
       end
     end
   end
 
+  // uio_in[7] high shows the received byte on the outputs
+  assign uo_out  = pins[7] ? rx : out_pins;
   assign uio_out = 8'b0;
   assign uio_oe  = 8'b0;  // all bidirectional pins are inputs
 

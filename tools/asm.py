@@ -3,7 +3,7 @@
 import sys
 
 OPS = {"stop": 0, "set": 1, "out": 2, "wait": 3, "delay": 4,
-       "count": 5, "loop": 6, "jmp": 7, "pull": 8}
+       "count": 5, "loop": 6, "jmp": 7, "pull": 8, "in": 9}
 
 
 def assemble(text):
@@ -21,7 +21,7 @@ def assemble(text):
         word = OPS[name] << 12
         if name in ("set", "wait"):    # pin, value
             word |= (int(args[0]) << 9) | int(args[1])
-        elif name == "out":            # pin, optional "msb"
+        elif name in ("out", "in"):    # pin, optional "msb"
             word |= (int(args[0]) << 9) | (args[1:] == ["msb"])
         elif name in ("delay", "count"):
             limit = 4095 if name == "delay" else 255

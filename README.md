@@ -5,7 +5,7 @@
 A programmable protocol emulator ASIC for Jane Street's competition, built with
 Tiny Tapeout on the IHP CMOS5L process.
 
-**Status:** version 1 of a programmable processor. UART and SPI transmit run as programs. Receiving and I2C are not done yet.
+**Status:** version 2 of a programmable processor. UART transmit and receive and SPI run as programs. I2C is not done yet.
 
 ## Goals
 
