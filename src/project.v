@@ -51,8 +51,18 @@ module tt_um_maaz_sketch_protocol_emulator (
 
   integer i;
 
-  always @(posedge clk) begin
-    if (!rst_n) begin
+  // Reset acts at once and is released in step with the clock. It goes straight
+  // to each flip-flop's reset pin, so gate-level simulation starts from known values.
+  reg [1:0] reset_sync;
+  wire      reset_n = reset_sync[1];
+
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) reset_sync <= 2'b00;
+    else        reset_sync <= {reset_sync[0], 1'b1};
+  end
+
+  always @(posedge clk or negedge reset_n) begin
+    if (!reset_n) begin
       pins_1        <= 8'd0;
       pins          <= 8'd0;
       strobe_old    <= 1'b0;
