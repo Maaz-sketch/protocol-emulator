@@ -14,10 +14,13 @@ def assemble(text):
             labels[line[:-1]] = len(lines)
         elif line:
             lines.append(line.split())
-    assert len(lines) <= 32, "program is longer than 32 instructions"
+    assert len(lines) <= 64, "program is longer than 64 instructions"
 
     words = []
     for name, *args in lines:
+        open_drain = name in ("odset", "odout")  # same as set/out, on uio pins
+        if open_drain:
+            name = name[2:]
         word = OPS[name] << 12
         if name in ("set", "wait"):    # pin, value
             word |= (int(args[0]) << 9) | int(args[1])
@@ -29,7 +32,7 @@ def assemble(text):
             word |= int(args[0])
         elif name in ("loop", "jmp"):  # label
             word |= labels[args[0]]
-        words.append(word)
+        words.append(word | (open_drain << 1))
     return words
 
 

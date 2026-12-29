@@ -1,10 +1,12 @@
 ## How it works
 
-A tiny processor built for pin control. It holds a program of up to 32
+A tiny processor built for pin control. It holds a program of up to 64
 instructions (16 bits each): set, out, wait, delay, count, loop, jmp, pull,
 in and stop. Changing the program changes the protocol. Example programs for
-UART transmit, UART receive and SPI are in the programs folder. I2C is not done
-yet.
+UART transmit, UART receive, SPI and I2C (write and read one byte) are in the
+programs folder. For I2C, uio[4] is SDA and uio[5] is SCL; both need pull-up
+resistors. After an I2C write, bits 0 and 1 of the received byte are 0 if the
+device acknowledged.
 
 ## How to test
 

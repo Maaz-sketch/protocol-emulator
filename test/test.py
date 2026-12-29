@@ -147,3 +147,94 @@ async def test_spi_transfer(dut):
         assert int(dut.uo_out.value) == reply
         dut.uio_in.value = 0
         await ClockCycles(dut.clk, 20)
+
+
+SDA, SCL = 16, 32
+
+
+async def i2c_device(dut, bytes_in, reply=None, stretch=0):
+    """Pretend I2C device. Returns after the stop. Also checks bus timing."""
+    device_low, hold, old_sda, old_scl = 0, 0, 1, 1
+    bits, shift, started, sending, answers = 0, 0, False, False, []
+    since_edge, send = 0, SEND
+    for _ in range(40000):
+        chip_low = int(dut.uio_oe.value)
+        assert chip_low & ~(SDA | SCL) == 0, "drove a pin it should not"
+        sda = 0 if (chip_low & SDA) or (device_low & SDA) else 1
+        scl = 0 if (chip_low & SCL) or hold else 1
+        dut.uio_in.value = send | (SDA if sda else 0) | (SCL if scl else 0)
+        since_edge += 1
+        if old_scl and scl and old_sda and not sda:
+            started, bits = True, 0
+        elif old_scl and scl and not old_sda and sda:
+            return answers
+        elif started and scl and not old_scl:
+            assert since_edge >= 235, f"SCL low too short: {since_edge}"
+            since_edge = 0
+            bits += 1
+            if bits <= 8:
+                shift = ((shift << 1) | sda) & 0xFF
+            elif sending:
+                answers.append(sda)
+        elif started and old_scl and not scl:
+            assert since_edge >= 200, f"SCL high too short: {since_edge}"
+            since_edge = 0
+            if bits == 8 and not sending:
+                bytes_in.append(shift)
+                device_low = SDA  # acknowledge
+                send = 0          # the user lets go of the send button
+            elif bits == 9:
+                device_low, bits = 0, 0
+                if sending:           # our byte is done: stop talking
+                    sending, started = False, False
+                elif reply is not None:
+                    sending = True
+                else:
+                    send = SEND   # press again for the next byte
+                    if bytes_in:
+                        dut.ui_in.value = 0xC5
+            if sending and bits < 8:
+                device_low = 0 if (reply >> (7 - bits)) & 1 else SDA
+            elif sending and bits == 8:
+                device_low = 0
+            hold = stretch
+        if hold and (chip_low & SCL) == 0:
+            hold -= 1             # device holds SCL low after the chip lets go
+        old_sda, old_scl = sda, scl
+        await FallingEdge(dut.clk)
+    raise AssertionError("no stop seen")
+
+
+async def shown_byte(dut):
+    dut.uio_in.value = READ | SDA | SCL
+    await ClockCycles(dut.clk, 5)
+    value = int(dut.uo_out.value)
+    dut.uio_in.value = SDA | SCL
+    return value
+
+
+@cocotb.test()
+async def test_i2c_write(dut):
+    await start(dut)
+    await load(dut, "i2c_write.asm")
+    dut.uio_in.value = SDA | SCL
+    await ClockCycles(dut.clk, 10)
+    dut.ui_in.value = 0xA0
+    received = []
+    await i2c_device(dut, received, stretch=300)
+    assert received == [0xA0, 0xC5], received
+    assert await shown_byte(dut) & 3 == 0, "answers not seen"
+
+
+@cocotb.test()
+async def test_i2c_read(dut):
+    await start(dut)
+    await load(dut, "i2c_read.asm")
+    dut.uio_in.value = SDA | SCL
+    await ClockCycles(dut.clk, 10)
+    dut.ui_in.value = 0xA1
+    received = []
+    answers = await i2c_device(dut, received, reply=0x5A)
+    assert received == [0xA1], received
+    assert answers[:1] == [1], "should end with no-acknowledge"
+    assert await shown_byte(dut) == 0x5A
