@@ -3,7 +3,7 @@ project:
   title:              "Protocol Emulator"
   author:             "Md Maaz Nabeel"
   discord:         ""   # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:        "A programmable protocol emulator chip"
+  description:        "Dual-core programmable protocol emulator"
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     50000000      # Clock frequency in Hz (or 0 if not applicable)
 
@@ -45,11 +45,11 @@ pinout:
   # Bidirectional pins
   uio[0]: "LOAD"
   uio[1]: "STROBE"
-  uio[2]: "IN2_SEND"
-  uio[3]: "IN3_RX"
+  uio[2]: "IN2"
+  uio[3]: "IN3"
   uio[4]: "SDA"
   uio[5]: "SCL"
-  uio[6]: "IN6"
+  uio[6]: "SEL_IN6"
   uio[7]: "READ"
 
 # Do not change!

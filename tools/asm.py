@@ -21,8 +21,17 @@ def assemble(text):
         open_drain = name in ("odset", "odout")  # same as set/out, on uio pins
         if open_drain:
             name = name[2:]
+        if name == "jif":              # pin, value, label: jump if pin equals value
+            words.append(OPS["jmp"] << 12 | int(args[0]) << 9 | 1 << 8
+                         | int(args[1]) << 7 | labels[args[2]])
+            continue
+        if name == "waitout":          # wait on an output pin (from the other core)
+            name, open_drain = "wait", True
         word = OPS[name] << 12
-        if name in ("set", "wait"):    # pin, value
+        if name == "pull":             # "pull other" takes the other core's byte
+            assert args in ([], ["other"]), "use: pull  or  pull other"
+            word |= args == ["other"]
+        elif name in ("set", "wait"):  # pin, value
             word |= (int(args[0]) << 9) | int(args[1])
         elif name in ("out", "in"):    # pin, optional "msb"
             word |= (int(args[0]) << 9) | (args[1:] == ["msb"])

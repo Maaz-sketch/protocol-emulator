@@ -1,8 +1,9 @@
-; I2C controller, write one byte, 100 kHz at 50 MHz
+; I2C controller, write one byte, 100 kHz at 50 MHz. Output 5 = no answer
 ; SCL = uio 5, SDA = uio 4, send = input 2 (needs pull-up resistors)
 idle:
         wait 2 0
         wait 2 1
+        set 5 0         ; clear the error flag
         odset 4 0       ; start: SDA falls while SCL is high
         delay 249
         odset 5 0
@@ -20,7 +21,7 @@ bit:
         delay 247
         odset 5 1
         wait 5 1
-        in 4 msb        ; answer bit: 0 means received
+        jif 4 1 nack    ; SDA high: the device did not answer
         delay 245
         odset 5 0
         wait 2 0        ; put the data byte on ui_in, then send again
@@ -39,9 +40,10 @@ bit2:
         delay 247
         odset 5 1
         wait 5 1
-        in 4 msb        ; answer bit: 0 means received
+        jif 4 1 nack    ; SDA high: the device did not answer
         delay 245
         odset 5 0
+stop:
         odset 4 0
         delay 247
         odset 5 1
@@ -50,3 +52,8 @@ bit2:
         odset 4 1       ; stop: SDA rises while SCL is high
         delay 249
         jmp idle
+nack:
+        delay 245
+        odset 5 0
+        set 5 1         ; report the error, then end cleanly
+        jmp stop
