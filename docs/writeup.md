@@ -52,21 +52,60 @@ so both can share a wrong assumption. Loading and strobing are not randomised in
 model test. There are no formal proofs and no FPGA test. One early gate-level run of
 the random test failed once; the cause was not captured and later runs passed.
 
-## Size
+The later queue, split-read and SWD changes were also checked with a small
+simulator written for this project (`tools/pysim`), which covers only the Verilog
+used here. It is not a substitute for the Icarus and gate-level runs.
 
-Yosys synthesis for sg13cmos5l: 7,234 cells, 2,201 flip-flops, about 0.175 mm2,
-before clock tree and routing. Most flip-flops are instruction memory.
+## CAN block
+
+A protocol this demanding does not fit the two cores, so CAN has its own state
+machine that shares the queues. Checks beyond `test/test.py` are in `tools/canbus`:
+
+- three copies of the block on one bus, with clock mismatch, loop delay and noise
+- frames exchanged both ways with the OpenCores SJA1000-compatible controller
+
+These found faults that the directed tests had missed. The worst: a start bit
+arriving on the sample clock was counted twice, and a broken RXD wire left TXD
+dominant for ever. Both now have tests.
+
+Synthesis onto `sg13cmos5l` cells (no placement or routing): 287,800 um2, against
+238,500 um2 without the block. The longest path is 3.1 ns at the slow corner
+without wire load, and it is in a processor core, not in the CAN block.
+
+## Size, timing and checks
+
+These figures are for the earlier version without queues, the second loop
+counter and the CAN block. They must be measured again for this one.
+
+Measured on the routed layout from the GitHub `gds` workflow (commit 5c9ccb9):
+
+| Item | Result |
+|---|---|
+| Cells, excluding fill and tap | 13,017 |
+| Flip-flops | 2,201 |
+| Utilisation of the 8x4 area | 17.6% (run summary), 21.2% (tool metrics) |
+| Setup slack at 50 MHz, slow corner (1.08 V, 125 C) | +8.39 ns |
+| Hold slack, worst corner | +0.10 ns |
+| Estimated maximum clock, slow corner | 86 MHz |
+| Timing, DRC, LVS and antenna violations | none |
+| Max fanout warnings | 9 |
+| Tiny Tapeout precheck | all 10 checks passed |
+
+The timing figures come from static timing analysis, not from silicon. Most
+flip-flops are instruction memory. The workflow's gate-level test job also passed.
 
 ## Limitations
 
 - No USB or 10 Mbit Ethernet.
-- One send and one receive byte per core; no FIFOs.
-- One loop counter, so loops cannot be nested.
+- Queue flags can only be read after the program has run `split`.
+- Two loop counters, so loops nest only two deep.
 - Instruction memory is flip-flops, not SRAM.
-- Reading a received byte puts it on `uo_out` in place of the program outputs, so
-  the attached device sees those pins change. Where that matters (JTAG), the second
-  core forwards the bytes over UART and read mode is not used.
-- JTAG only reads a data register (IDCODE after reset). No SWD or CAN programs.
+- Reading a received byte takes over `uo_out[7:4]` even in split mode. Without
+  `split` it takes over all eight outputs.
+- JTAG only reads a data register (IDCODE after reset). SWD only reads the target ID
+  register (no memory access, no retry). The CAN block has no
+  CAN FD or acceptance filter, buffers one long frame, and is not conformance
+  tested.
 
 ## Use of AI
 

@@ -3,7 +3,8 @@
 import sys
 
 OPS = {"stop": 0, "set": 1, "out": 2, "wait": 3, "delay": 4,
-       "count": 5, "loop": 6, "jmp": 7, "pull": 8, "in": 9}
+       "count": 5, "loop": 6, "jmp": 7, "pull": 8, "in": 9,
+       "count2": 10, "loop2": 11, "push": 12, "split": 13, "can": 14}
 
 
 def assemble(text):
@@ -25,21 +26,27 @@ def assemble(text):
             words.append(OPS["jmp"] << 12 | int(args[0]) << 9 | 1 << 8
                          | int(args[1]) << 7 | labels[args[2]])
             continue
+        if name == "jlost":            # pin, label: output 0 high but the pin low
+            words.append(OPS["jmp"] << 12 | int(args[0]) << 9 | 1 << 6 | labels[args[1]])
+            continue
         if name == "waitout":          # wait on an output pin (from the other core)
             name, open_drain = "wait", True
         word = OPS[name] << 12
         if name == "pull":             # "pull other" takes the other core's byte
-            assert args in ([], ["other"]), "use: pull  or  pull other"
-            word |= args == ["other"]
+            assert args in ([], ["other"], ["queue"]), "use: pull, pull other or pull queue"
+            word |= (args == ["other"]) | (args == ["queue"]) << 1
         elif name in ("set", "wait"):  # pin, value
             word |= (int(args[0]) << 9) | int(args[1])
         elif name in ("out", "in"):    # pin, optional "msb"
             word |= (int(args[0]) << 9) | (args[1:] == ["msb"])
-        elif name in ("delay", "count"):
+        elif name in ("delay", "count", "count2"):
             limit = 4095 if name == "delay" else 255
             assert 1 <= int(args[0]) <= limit, f"{name} must be 1 to {limit}"
             word |= int(args[0])
-        elif name in ("loop", "jmp"):  # label
+        elif name == "can":            # clock cycles per bit
+            assert 20 <= int(args[0]) <= 4095, "can needs 20 to 4095 cycles per bit"
+            word |= int(args[0])
+        elif name in ("loop", "loop2", "jmp"):  # label
             word |= labels[args[0]]
         words.append(word | (open_drain << 1))
     return words
