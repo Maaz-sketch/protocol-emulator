@@ -593,17 +593,17 @@ async def test_jtag_idcode(dut):
 
 
 def random_program(rng):
-    length = rng.randint(8, 64)
+    length = rng.randint(65, 256) if rng.random() < 0.1 else rng.randint(8, 64)
     words = []
     for _ in range(length):
-        op = rng.choice([1, 1, 2, 2, 3, 4, 5, 6, 7, 7, 8, 9, 9, 10, 11, 12, 13])
+        op = rng.choice([1, 1, 2, 2, 3, 4, 5, 6, 7, 7, 8, 9, 9, 10, 11, 12, 13, 15, 15])
         if rng.random() < 0.01:
-            op = rng.choice([0, 15])  # stop (the model has no CAN block)
+            op = 0  # stop (the model has no CAN block)
         low = rng.getrandbits(12)
         if op == 4:
             low = rng.randint(1, 6)
-        elif op in (6, 7, 11):
-            low = (low & ~63) | rng.randrange(length)
+        elif op in (6, 7, 11, 15):
+            low = (low & ~255) | rng.randrange(length)
         words.append(op << 12 | low)
     return words
 
@@ -1724,3 +1724,78 @@ async def test_canhw_dominant_last_delimiter_bit(dut):
     line = "".join(map(str, peer.log[before:]))
     assert "0" * 590 in line, "no overload flag"
     task.cancel()
+
+
+async def pulses_on(dut, cycles, pins=4):
+    """Rising edges seen on outputs 0 to pins - 1."""
+    count, last = [0] * pins, int(dut.uo_out.value)
+    for _ in range(cycles):
+        await FallingEdge(dut.clk)
+        now = int(dut.uo_out.value)
+        for pin in range(pins):
+            count[pin] += bool(now & ~last & (1 << pin))
+        last = now
+    return count
+
+
+@cocotb.test()
+async def test_long_program(dut):
+    """256 words, with loop, jif and jmp targets above 63."""
+    await start(dut)
+    pad = "set 3 1\n"
+    program = ("set 0 0\n set 1 0\n jmp far\n" + pad * 97 +
+               "far:\n count 3\n again:\n set 0 1\n set 0 0\n loop again\n"
+               " jif 2 0 high\n stop\n" + pad * 140 +
+               "high:\n set 1 1\n set 1 0\n")
+    words = assemble(program + pad * (256 - len(assemble(program + "high2:\n"))) )
+    words[-1] = assemble("stop")[0]
+    assert len(words) == 256
+    await load_words(dut, words, 0)
+    dut.uio_in.value = 0
+    assert await pulses_on(dut, 400, 2) == [3, 1]
+
+
+@cocotb.test()
+async def test_shorter_reload_hides_old_words(dut):
+    """Words left in the SRAM from a longer program, or from before reset, never run."""
+    await start(dut)
+    await load_words(dut, assemble("set 0 0\n set 0 1\n jmp two\ntwo:\n set 1 0\n set 1 1\n stop"), 0)
+    dut.uio_in.value = 0
+    await ClockCycles(dut.clk, 20)
+    await load_words(dut, assemble("set 0 0"), 0)   # word 1 still holds "set 0 1"
+    dut.uio_in.value = 0
+    await ClockCycles(dut.clk, 20)
+    assert int(dut.uo_out.value) == 0xFE
+    dut.rst_n.value = 0                             # the SRAM keeps its words
+    await ClockCycles(dut.clk, 5)
+    dut.rst_n.value = 1
+    for _ in range(50):
+        await FallingEdge(dut.clk)
+        assert int(dut.uo_out.value) == 0xFF
+
+
+@cocotb.test()
+async def test_load_drops_right_after_last_word(dut):
+    """load falls one cycle after the last strobe: word 0 must still be read."""
+    for core in (0, 1):
+        await start(dut)
+        sel = SEL if core else 0
+        # an old word 0 that would be run by mistake if it were still on the SRAM output
+        await load_words(dut, assemble("set 1 0"), core)
+        dut.uio_in.value = 0                      # end that load
+        await ClockCycles(dut.clk, 10)
+        dut.uio_in.value = LOAD | sel
+        await ClockCycles(dut.clk, 5)
+        word = assemble("set 0 0")[0]
+        await FallingEdge(dut.clk)
+        for byte, strobing in ((word >> 8, True), (word >> 8, False), (word & 0xFF, True)):
+            dut.ui_in.value = byte
+            dut.uio_in.value = LOAD | sel | (STROBE if strobing else 0)
+            if byte == word >> 8:
+                await ClockCycles(dut.clk, 4)
+                await FallingEdge(dut.clk)
+            else:
+                await FallingEdge(dut.clk)
+        dut.uio_in.value = 0
+        await ClockCycles(dut.clk, 12)
+        assert int(dut.uo_out.value) == 0xFE, (core, int(dut.uo_out.value))

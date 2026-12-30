@@ -17,7 +17,7 @@ Together these make a UART to SPI bridge that runs with no host after loading.
 ## Compared with the RP2040 PIO
 
 PIO has two blocks of four state machines, and each block shares 32 instructions.
-This design has two cores with 64 private instructions each. PIO is far more capable
+This design has two cores with 256 private instructions each. PIO is far more capable
 per instruction (side-set, automatic FIFO transfer, clock dividers). This design
 trades that for a small instruction set that is easy to read and to model.
 
@@ -42,8 +42,8 @@ At 50 MHz one cycle is 20 ns. Inputs are delayed two cycles by the synchroniser.
 - A cycle-accurate reference model (`test/model.py`) is compared with the chip
   while both cores run random programs with random pin inputs: 300 programs per run on RTL (also repeated with 16 other seeds),
   5 per run on gates (also repeated with 19 seeds), 400 cycles each.
-- Gate-level simulation on a locally synthesised netlist: all tests except the two
-  every-byte sweeps. The flip-flop models from the current IHP PDK need their
+- Gate-level simulation on a locally synthesised netlist, with IHP's SRAM model:
+  14 selected tests, including the SRAM tests and the random model comparison. The flip-flop models from the current IHP PDK need their
   `delayed_*` signals wired to the inputs to simulate in Icarus 12; this was done
   in a local copy of the models.
 
@@ -55,6 +55,28 @@ the random test failed once; the cause was not captured and later runs passed.
 The later queue, split-read and SWD changes were also checked with a small
 simulator written for this project (`tools/pysim`), which covers only the Verilog
 used here. It is not a substitute for the Icarus and gate-level runs.
+
+## Instruction memory
+
+Each core has its own `RM_IHPSG13_1P_256x16` SRAM macro. The SRAM reads on the
+clock edge, so the core gives it the address of the next instruction, worked out
+from the current one. Every instruction, jumps included, still takes one cycle.
+SRAM has no reset, so a length register makes unloaded addresses read as STOP.
+`jmp` and `jlost` have their own opcode to make room for 8-bit targets.
+
+Compared with flip-flop memory, after synthesis onto typical-corner cells:
+
+| | Flip-flop memory | SRAM |
+|---|---|---|
+| Instructions per core | 64 | 256 |
+| Flip-flops | 3,209 | 1,189 |
+| Standard cell area | 268,500 um2 | 115,300 um2 |
+| SRAM macro area | none | 56,300 um2 |
+
+The path from SRAM output through the core to the SRAM address is estimated at
+13 ns at the slow corner, without wire or clock delays. The clock period is 20 ns.
+Macro placement and power follow Tiny Tapeout's `ttihp-cmos5l-sram-example`,
+which says it is not yet proven in silicon.
 
 ## CAN block
 
@@ -74,32 +96,14 @@ without wire load, and it is in a processor core, not in the CAN block.
 
 ## Size, timing and checks
 
-These figures are for the earlier version without queues, the second loop
-counter and the CAN block. They must be measured again for this one.
-
-Measured on the routed layout from the GitHub `gds` workflow (commit 5c9ccb9):
-
-| Item | Result |
-|---|---|
-| Cells, excluding fill and tap | 13,017 |
-| Flip-flops | 2,201 |
-| Utilisation of the 8x4 area | 17.6% (run summary), 21.2% (tool metrics) |
-| Setup slack at 50 MHz, slow corner (1.08 V, 125 C) | +8.39 ns |
-| Hold slack, worst corner | +0.10 ns |
-| Estimated maximum clock, slow corner | 86 MHz |
-| Timing, DRC, LVS and antenna violations | none |
-| Max fanout warnings | 9 |
-| Tiny Tapeout precheck | all 10 checks passed |
-
-The timing figures come from static timing analysis, not from silicon. Most
-flip-flops are instruction memory. The workflow's gate-level test job also passed.
+This version has not been placed and routed. Area, utilisation, timing, DRC, LVS
+and precheck results must come from the GitHub `gds` workflow.
 
 ## Limitations
 
 - No USB or 10 Mbit Ethernet.
 - Queue flags can only be read after the program has run `split`.
 - Two loop counters, so loops nest only two deep.
-- Instruction memory is flip-flops, not SRAM.
 - Reading a received byte takes over `uo_out[7:4]` even in split mode. Without
   `split` it takes over all eight outputs.
 - JTAG only reads a data register (IDCODE after reset). SWD only reads the target ID

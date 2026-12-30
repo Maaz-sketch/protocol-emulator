@@ -2,9 +2,10 @@
  * Copyright (c) 2026 Md Maaz Nabeel
  * SPDX-License-Identifier: Apache-2.0
  *
- * A dual-core protocol emulator. Each core has 64 instructions of 16 bits and
- * runs one instruction per clock cycle (DELAY and WAIT take longer). Both cores
- * share the pins, and one core can take the byte the other has received.
+ * A dual-core protocol emulator. Each core has 256 instructions of 16 bits in
+ * its own SRAM macro and runs one instruction per clock cycle (DELAY and WAIT
+ * take longer). Both cores share the pins, and one core can take the byte the
+ * other has received.
  */
 
 `default_nettype none
@@ -155,29 +156,39 @@ module pe_core (
                    IN = 4'd9,
                    COUNT2 = 4'd10, LOOP2 = 4'd11,
                    PUSH = 4'd12, SPLIT = 4'd13,
-                   CAN = 4'd14;  // any other opcode stops the core
+                   CAN = 4'd14,
+                   GOTO = 4'd15;  // any other opcode stops the core
 
-  reg [15:0] memory [0:63];
-  reg [5:0]  load_addr;
+  reg [7:0]  load_addr;
+  reg [8:0]  length;     // words written by the last load of this core
+  reg        settle;     // the cycle after a strobe during load
   reg        low_byte_next;
   reg [7:0]  high_byte;
 
-  reg [5:0]  pc;       // which instruction is running
+  reg [7:0]  pc;       // which instruction is running
+  reg [7:0]  next_pc;
   reg [7:0]  data;     // byte being sent
   reg [7:0]  count;    // loop counter
   reg [7:0]  count2;   // second loop counter, for nested loops
   reg [11:0] timer;    // for DELAY
 
-  wire [15:0] instr  = memory[pc];
+  // The SRAM reads on the clock edge, so it is given the address of the next
+  // instruction. Its output then matches pc, and jumps cost no extra cycle.
+  // SRAM has no reset: words that were never loaded read as STOP.
+  wire        halt      = load | settle;
+  wire        write     = load_me & strobe & low_byte_next;
+  wire [7:0]  mem_addr  = write ? load_addr : next_pc;
+  wire [15:0] mem_out;
+  wire [15:0] instr     = ({1'b0, pc} < length) ? mem_out : 16'd0;
   wire [3:0]  opcode = instr[15:12];
   wire [2:0]  pin    = instr[11:9];
   wire [11:0] number = instr[11:0];
 
-  // JMP: bit 8 makes it conditional, bit 7 is the pin value that jumps.
-  // Bit 6 (jlost) jumps if output 0 is high but the input pin reads low, which
-  // on a shared bus means another device is driving it.
-  wire take_jump = instr[6] ? (bus[0] & ~pins[pin])
-                            : (~instr[8] | (pins[pin] == instr[7]));
+  // JMP (jif) jumps if the pin equals bit 8. GOTO jumps always, or with bit 8
+  // set (jlost) if output 0 is high but the input pin reads low, which on a
+  // shared bus means another device is driving it.
+  wire jif_taken  = pins[pin] == instr[8];
+  wire goto_taken = ~instr[8] | (bus[0] & ~pins[pin]);
   // WAIT: bit 1 watches an output pin, so one core can signal the other
   wire watched   = instr[1] ? bus[pin] : pins[pin];
   wire next_bit  = instr[0] ? data[7] : data[0];
@@ -188,7 +199,7 @@ module pe_core (
   reg [3:0] tx_first, tx_next, rx_first, rx_next;
   reg [4:0] tx_used, rx_used;
 
-  wire running = reset_n & ~load;
+  wire running = reset_n & ~halt;
   // PULL with bit 1 set takes from the send queue, and waits while it is empty
   wire tx_take = running & (opcode == PULL) & instr[1] & (tx_used != 5'd0);
   wire tx_remove = tx_take | (can_take & (tx_used != 5'd0));
@@ -204,7 +215,7 @@ module pe_core (
 
   assign status = {tx_used == 5'd16, tx_used == 5'd0, rx_used == 5'd16, rx_used != 5'd0};
 
-  integer i, q;
+  integer q;
 
   always @(posedge clk or negedge reset_n) begin
     if (!reset_n) begin
@@ -233,12 +244,52 @@ module pe_core (
     end
   end
 
+  // where the core goes on the next clock edge
+  always @* begin
+    next_pc = pc + 8'd1;  // normally move to the next one
+    case (opcode)
+      SET, OUT, IN, COUNT, COUNT2, PUSH, SPLIT, CAN: ;
+      WAIT:  if (watched != instr[0]) next_pc = pc;
+      DELAY: if ({1'b0, timer} + 13'd1 < {1'b0, number}) next_pc = pc;
+      LOOP:  if (count != 8'd1) next_pc = instr[7:0];
+      LOOP2: if (count2 != 8'd1) next_pc = instr[7:0];
+      JMP:   if (jif_taken) next_pc = instr[7:0];
+      GOTO:  if (goto_taken) next_pc = instr[7:0];
+      PULL:  if (instr[1] & ~tx_take) next_pc = pc;
+      default: next_pc = pc;  // STOP
+    endcase
+    if (halt) next_pc = 8'd0;
+  end
+
+  // This core's program memory: 256 x 16, single port
+  RM_IHPSG13_1P_256x16_c2_bm_bist mem (
+      .A_CLK      (clk),
+      .A_MEN      (1'b1),
+      .A_WEN      (write),
+      .A_REN      (~write),
+      .A_ADDR     (mem_addr),
+      .A_DIN      ({high_byte, host_byte}),
+      .A_DLY      (1'b1),               // must be tied high (macro datasheet)
+      .A_DOUT     (mem_out),
+      .A_BM       (16'hFFFF),
+      .A_BIST_CLK (1'b0),
+      .A_BIST_EN  (1'b0),
+      .A_BIST_MEN (1'b0),
+      .A_BIST_WEN (1'b0),
+      .A_BIST_REN (1'b0),
+      .A_BIST_ADDR(8'd0),
+      .A_BIST_DIN (16'd0),
+      .A_BIST_BM  (16'd0)
+  );
+
   always @(posedge clk or negedge reset_n) begin
     if (!reset_n) begin
-      load_addr     <= 6'd0;
+      load_addr     <= 8'd0;
+      length        <= 9'd0;
+      settle        <= 1'b0;
       low_byte_next <= 1'b0;
       high_byte     <= 8'd0;
-      pc            <= 6'd0;
+      pc            <= 8'd0;
       data          <= 8'd0;
       rx            <= 8'd0;
       od_low        <= 8'd0;
@@ -249,9 +300,9 @@ module pe_core (
       can_len       <= 12'd100;
       timer         <= 12'd0;
       out_pins      <= 8'hFF;
-      for (i = 0; i < 64; i = i + 1) memory[i] <= 16'd0;  // all STOP
-    end else if (load) begin
-      pc    <= 6'd0;
+    end else if (halt) begin
+      settle <= load & strobe;
+      pc    <= next_pc;               // 0
       timer <= 12'd0;
       split <= 1'b0;
       can_on <= 1'b0;
@@ -260,8 +311,8 @@ module pe_core (
         od_low   <= 8'd0;
         if (strobe) begin
           if (low_byte_next) begin
-            memory[load_addr] <= {high_byte, host_byte};
-            load_addr         <= load_addr + 6'd1;
+            load_addr <= load_addr + 8'd1;     // the SRAM takes the word
+            length    <= {1'b0, load_addr} + 9'd1;
           end else begin
             high_byte <= host_byte;
           end
@@ -269,9 +320,9 @@ module pe_core (
         end
       end
     end else begin
-      load_addr     <= 6'd0;
+      load_addr     <= 8'd0;
       low_byte_next <= 1'b0;
-      pc            <= pc + 6'd1;  // normally move to the next one
+      pc            <= next_pc;
 
       case (opcode)
         SET: begin
@@ -284,29 +335,19 @@ module pe_core (
           if (instr[0]) data <= {data[6:0], 1'b0};   // biggest bit first
           else          data <= {1'b0, data[7:1]};   // smallest bit first
         end
-        WAIT: if (watched != instr[0]) pc <= pc;
         DELAY: begin
           if ({1'b0, timer} + 13'd1 >= {1'b0, number}) begin
             timer <= 12'd0;
           end else begin
             timer <= timer + 12'd1;
-            pc    <= pc;
           end
         end
         COUNT: count <= instr[7:0];
-        LOOP: begin
-          count <= count - 8'd1;
-          if (count != 8'd1) pc <= instr[5:0];
-        end
+        LOOP: count <= count - 8'd1;
         COUNT2: count2 <= instr[7:0];
-        LOOP2: begin
-          count2 <= count2 - 8'd1;
-          if (count2 != 8'd1) pc <= instr[5:0];
-        end
-        JMP:  if (take_jump) pc <= instr[5:0];
+        LOOP2: count2 <= count2 - 8'd1;
         PULL: if (!instr[1])   data <= instr[0] ? other_rx : host_byte;
               else if (tx_take) data <= txq[tx_first];
-              else              pc   <= pc;
         PUSH: ;                              // handled with the queues above
         SPLIT: split <= 1'b1;
         CAN: begin
@@ -317,7 +358,7 @@ module pe_core (
           if (instr[0]) rx <= {rx[6:0], pins[pin]};  // biggest bit first
           else          rx <= {pins[pin], rx[7:1]};  // smallest bit first
         end
-        default: pc <= pc;          // STOP
+        default: ;                  // STOP and jumps: see next_pc
       endcase
     end
   end

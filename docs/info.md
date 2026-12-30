@@ -1,7 +1,7 @@
 ## How it works
 
 Two identical small processors ("cores") share the chip's pins. Each holds its own
-program of up to 64 instructions, 16 bits each. A protocol is a program, so new
+program of up to 256 instructions, 16 bits each. A protocol is a program, so new
 protocols can be added after fabrication by loading a new one.
 
 Each instruction takes one clock cycle, except `delay n` (n cycles) and `wait`
@@ -39,6 +39,10 @@ Run the clock at 50 MHz and reset.
 3. For each word, put the high byte on `ui_in` and pulse `uio[1]` (strobe), then the
    low byte and pulse again. Hold each level for at least 4 clock cycles.
 4. Lower load. Both cores start at instruction 0.
+
+Each core keeps its program in a 256 x 16 SRAM macro. SRAM has no reset, so
+addresses beyond the last word of the latest load behave as `stop`. After reset
+a core does nothing until it has been loaded.
 
 Loading starts at address 0 and does not erase later words, so reset first if the
 new program is shorter. Raise `uio[7]` (read) to show the received byte of the core

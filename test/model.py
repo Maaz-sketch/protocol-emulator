@@ -3,7 +3,7 @@
 
 class Core:
     def __init__(self):
-        self.memory = [0] * 64
+        self.memory = [0] * 256
         self.pc = self.data = self.count = self.count2 = self.timer = self.rx = self.od = 0
         self.out = 0xFF
         self.txq, self.rxq = [], []
@@ -16,7 +16,7 @@ class Core:
         word = self.memory[self.pc]
         op, pin = word >> 12, (word >> 9) & 7
         value, drain = word & 1, (word >> 1) & 1
-        nxt = (self.pc + 1) % 64
+        nxt = (self.pc + 1) % 256
         take = op == 8 and drain and bool(self.txq)
         add_tx = push and (len(self.txq) < 16 or take)
         take_rx = pop and bool(self.rxq)
@@ -45,21 +45,20 @@ class Core:
             self.count = word & 0xFF
         elif op == 6:                         # loop
             if self.count != 1:
-                nxt = word & 63
+                nxt = word & 255
             self.count = (self.count - 1) & 0xFF
         elif op == 10:                        # count2
             self.count2 = word & 0xFF
         elif op == 11:                        # loop2
             if self.count2 != 1:
-                nxt = word & 63
+                nxt = word & 255
             self.count2 = (self.count2 - 1) & 0xFF
-        elif op == 7:                         # jmp, jif
-            if (word >> 6) & 1:               # jlost
-                taken = bus & 1 and not (pins >> pin) & 1
-            else:
-                taken = not (word >> 8) & 1 or (pins >> pin) & 1 == (word >> 7) & 1
-            if taken:
-                nxt = word & 63
+        elif op == 7:                         # jif
+            if (pins >> pin) & 1 == (word >> 8) & 1:
+                nxt = word & 255
+        elif op == 15:                        # jmp, jlost
+            if not (word >> 8) & 1 or (bus & 1 and not (pins >> pin) & 1):
+                nxt = word & 255
         elif op == 8:                         # pull, pull other, pull queue
             if not drain:
                 self.data = other_rx if value else host
